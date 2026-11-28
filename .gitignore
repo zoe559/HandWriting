@@ -7,6 +7,12 @@ tmp/*
 !tmp/.gitkeep
 .port
 
+# Personal study data
+data/memory-items.json
+data/memory-items.json.tmp-*
+library/
+library-inbox/
+
 # Local environment
 node_modules/
 *.log

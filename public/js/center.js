@@ -22,7 +22,7 @@ function inlineMd(text) {
   return html;
 }
 
-function renderMarkdown(markdown) {
+export function renderMarkdown(markdown) {
   const root = document.createElement('div');
   root.className = 'report';
   const lines = String(markdown || '').replace(/\r\n?/g, '\n').split('\n');
@@ -199,14 +199,17 @@ function formatDuration(seconds) {
 function scoreText(meta) {
   const scores = meta && meta.scores;
   if (!scores) return '';
+  if (Number.isFinite(Number(scores.objective))) {
+    return `客观 ${scores.objective}/${scores.objectiveTotal || 30}`;
+  }
   if (Number.isFinite(Number(scores.vocabCorrect))) {
     return `词汇 ${scores.vocabCorrect}/${scores.vocabTotal}`;
   }
   if (Number.isFinite(Number(scores.clozeCorrect))) {
     return `选词 ${scores.clozeCorrect}/${scores.clozeTotal}`;
   }
-  if (Number.isFinite(Number(scores.objective))) {
-    return `客观 ${scores.objective}/${scores.objectiveTotal || 30}`;
+  if (Number.isFinite(Number(scores.markedCorrect))) {
+    return `标记 ${scores.markedCorrect}/${scores.markedTotal || '?'}`;
   }
   return '';
 }
@@ -930,7 +933,7 @@ export function createLearningCenter(ctx) {
             h(
               'p',
               { class: 'paper-meta' },
-              `${paper.kind === 'vocab' ? '词汇巩固' : '考试卷'} · ${paper.itemCount} 题 · ${paper.durationMinutes || 0} 分钟`,
+              `${paper.kind === 'vocab' ? '词汇巩固' : paper.kind === 'draft' ? '草稿纸' : paper.kind === 'memory' ? '记忆文章' : paper.kind === 'writing' ? '写作练习' : '考试卷'} · ${paper.itemCount} 题 · ${paper.durationMinutes || 0} 分钟`,
             ),
           ),
           h(

@@ -13,14 +13,212 @@
 - `meta.scores` 会被学习中心用来显示分数：
   - 选词：`{ clozeCorrect, clozeTotal }`
   - 词汇：`{ vocabCorrect, vocabTotal, vocabPartial, vocabWrong }`
+  - 记忆文章：`{ markedCorrect, markedTotal }`
   - 整套：`{ objective, objectiveTotal, translation, writing, total, totalMax }`
+
+### 0.2 草稿纸识别
+
+用户发送形如 `识别草稿 <shortId>` 时：
+
+1. 读 `submissions/<id>/page-*.png`，识别手写的单词、短语或句子。
+2. 只写 `feedback/<id>.json`，不要直接写 `data/memory-items.json`；入库前必须让用户在页面里确认/修改。
+3. `meta.status` 保持 `submitted` 即可，学习中心会直接读 feedback JSON。
+
+JSON 格式：
+
+```json
+{
+  "kind": "draft-recognition",
+  "submissionId": "<id>",
+  "note": "可选：哪些字迹不确定",
+  "items": [
+    {
+      "text": "distraction",
+      "corrected": "distraction",
+      "kind": "word",
+      "confidence": 0.94,
+      "note": "如果拼写不确定，写在这里"
+    },
+    {
+      "text": "pay attention to",
+      "corrected": "pay attention to",
+      "kind": "phrase",
+      "confidence": 0.86,
+      "note": ""
+    }
+  ]
+}
+```
+
+规则：
+
+- `text` 是识别到的原文；`corrected` 是建议拼写。UI 优先用 `corrected`。
+- `kind` 只能是 `word` / `phrase` / `sentence`。
+- `confidence` 用 0–1；低于 0.6 的词在 UI 里会显眼，用户可取消。
+- 看不清就降低 confidence 或放 `note`，不要为了凑数猜词。
+- 不需要写 markdown 报告；最多写一句 note。
+
+### 0.3 生成记忆文章
+
+用户在草稿纸识别结果里核对后，直接点「直接用这些词生成短文」，复制请求发到对话（词句库只是可选记录，不是必经步骤）。你要生成一篇 `kind: "memory"` 的 paper：
+
+```json
+{
+  "id": "memory-20261112-01",
+  "title": "记忆文章 · ...",
+  "subtitle": "根据词句库生成的记忆短文",
+  "kind": "memory",
+  "durationMinutes": 15,
+  "sections": [
+    {
+      "id": "memory",
+      "heading": "Memory article",
+      "instructions": "圈出或下划线标出文中出现的下列目标词/短语。",
+      "blocks": [
+        {
+          "type": "memoryArticle",
+          "title": "A Quiet Way Back to Focus",
+          "note": "在文中找到并标出目标词；不要提前看答案位置。",
+          "text": "200–300 词的英文短文，空行分段。",
+          "targets": [
+            { "word": "distraction", "kind": "word" },
+            { "word": "pay attention to", "kind": "phrase" }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+规则：
+
+- 正文 **不要**高亮、加粗或用编号标出目标词；排版器也不会高亮。
+- 每个目标词/短语在正文中自然出现一次；不要为了塞词写成病句。
+- 草稿里的完整长句（`kind: "sentence"`）可以改写成文章素材，但不要放进 `targets`；`targets` 只放单词/短语，便于定位和标记。
+- 200–300 词，CET-6 风格，空行分段；标题单独给。
+- 不需要 keys；不要给目标词加题号。
+- 用 `POST /api/papers/import` 或直接追加 `data/papers.json`；导入后刷新页面即可看到。
+- 文章生成后，用户会手写圈出/下划线目标词，再点提交；提交指令仍是 `批改 <shortId>`。
+
+### 0.4 记忆文章标记批改
+
+收到记忆文章的 `批改 <shortId>` 时：
+
+1. 读 `page-*.png` 和 `layout.json`；目标词的位置在 `pages[].items[]` 里，`kind: "memoryTarget"`。
+2. 判断每个目标词附近有没有笔迹（圈、下划线、旁边打勾都算）；用户可能写得比较松，按“词框附近”而非像素级。
+3. 同时检查用户有没有圈错别的词。
+4. 写 `feedback/<id>.json`：
+
+```json
+{
+  "kind": "memory-marking",
+  "submissionId": "<id>",
+  "targets": [
+    { "word": "distraction", "marked": true, "correct": true, "comment": "圈对了" },
+    { "word": "preserve", "marked": false, "correct": false, "comment": "文中第二段出现了，但没标" }
+  ],
+  "missed": ["preserve"],
+  "wrongMarks": [
+    { "text": "sustainable", "comment": "这个词不在目标词里" }
+  ],
+  "scores": { "markedCorrect": 9, "markedTotal": 12 }
+}
+```
+
+再写 `feedback/<id>.md` 报告，并更新 `meta.json`：
+
+- `status: "graded"`
+- `scores: { markedCorrect, markedTotal }`
+- `report: "feedback/<id>.md"`（从仓库根运行）
+
+报告要包含：标对/漏标/标错清单、每个错词怎么记、下一次生成文章的建议。不要只给分数。
+
+### 0.5 写作练习审阅
+
+当 `meta.paperKind === "writing"` 且 `meta.writingMode === "review"` 时，用户提交的是 5–8 句手写作文。读 `page-*.png` 和 `meta.writingPrompt`，然后：
+
+1. 先转写用户写的内容；看不清的地方标 `[?]`，不要猜。
+2. 找出拼写、语法、搭配、句式错误；逐句给修正和一句解释。
+3. 保留用户原意，给一版**同长度**的高分升级版：5–8 句，词汇和句式更接近 CET-6 高分表达，但不要改成完全不同的文章。
+4. 列出 3–6 个可复用的表达/词汇。
+5. 写 `feedback/<id>.json`：
+
+```json
+{
+  "kind": "writing-review",
+  "submissionId": "<id>",
+  "prompt": "题目原文",
+  "topic": "题目短名",
+  "transcription": "用户的原文（逐句）",
+  "errors": [
+    {
+      "sentence": 1,
+      "type": "spelling | grammar | collocation | style",
+      "original": "用户原句",
+      "correction": "修正句",
+      "explanation": "为什么错，怎么记"
+    }
+  ],
+  "corrected": "只改错、尽量保留原句的版本",
+  "upgraded": "高分升级版（5–8 句，保留原意）",
+  "vocabulary": [
+    { "word": "expression", "meaning": "中文", "usage": "例句/用法" }
+  ],
+  "note": "可选：字迹不确定处"
+}
+```
+
+5. 写 `feedback/<id>.md`，结构建议：
+
+- 原句转写
+- 逐句问题表（原句 / 类型 / 修正 / 解释）
+- 语法修正版
+- 高分升级版
+- 3–6 个可复用表达
+- 下一句怎么练
+
+6. 更新 `meta.json`：`status: "graded"`，`report: "feedback/<id>.md"`，`gradedAt`。
+
+注意：`upgraded` 必须是一段可以直接默写的连贯文字；不要只给散句，也不要在里面加解释。
+
+### 0.6 升级版默写对比
+
+当 `meta.paperKind === "writing"` 且 `meta.writingMode === "dictation"` 时：
+
+1. 读 `meta.writingSource` 对应的 `feedback/<sourceId>.json`，取 `upgraded` 作为 target。
+2. 转写用户默写页面，和 target 逐句对比：
+   - 漏词/漏句；
+   - 拼写；
+   - 语法/词序；
+   - 同义替换（可接受，但要标出）。
+3. 写 `feedback/<id>.json`：
+
+```json
+{
+  "kind": "writing-dictation",
+  "submissionId": "<id>",
+  "sourceSubmissionId": "<sourceId>",
+  "target": "升级版原文",
+  "transcription": "用户默写内容",
+  "diffs": [
+    { "target": "原词/原句", "written": "用户写的", "type": "missing | spelling | grammar | word-order | paraphrase", "comment": "说明" }
+  ],
+  "accuracy": 0.85,
+  "note": "可选"
+}
+```
+
+4. 写 `feedback/<id>.md`：对照表、准确率、最值得再默写的 2–3 处；更新 `meta.json` 为 graded。
+
+默写评分以“能否还原升级版的用词和句式”为主；标点、大小写小差异不要重罚，漏掉关键结构要指出。
 
 ## 1. 定位提交
 
 用户通常发来：
 
 ```
-批改 101500-ab12
+批改 235027-1501
 ```
 
 或：
@@ -32,7 +230,7 @@
 处理规则：
 
 1. 先列 `submissions/` 下最近修改的目录（排除 `.tmp-*`）。
-2. 如果用户给了 `shortId`（形如 `101500-ab12`），匹配 `meta.json` 的 `shortId` 或目录名后缀。
+2. 如果用户给了 `shortId`（形如 `235027-1501`），匹配 `meta.json` 的 `shortId` 或目录名后缀。
 3. 如果用户说“刚提交的”，取 `status === "submitted"` 且 `createdAt` 最新的一份。
 4. 如果最近 10 分钟有多份，先在回复里说明你选了哪一份；必要时问用户。
 5. 如果该份已经 `status === "graded"`，用户又说“批改”，先问是重批还是看报告；不要默认覆盖。
@@ -82,7 +280,7 @@ python tools/crop.py --sub 20260101-000000-0000 --page 9 --box 640,180,120,100
 python tools/crop.py --latest --page 3 --right-margin
 ```
 
-输出在 `tmp/`，脚本会打印绝对路径；随后 `read_image` 该路径即可。如果你在一个自带 Python/Pillow 的环境（例如 DeepSeek Harness）里工作，也可以直接用那个 Python 解释器运行同一脚本。
+输出在 `tmp/`，脚本会打印绝对路径；随后 `read_image` 该路径即可。
 
 ### 定位中文注解
 
@@ -273,7 +471,7 @@ feedback/<id>.json
 
 ```json
 {
-  "submissionId": "20260101-000000-0000",
+  "submissionId": "20261108-235027-1501",
   "paperId": "mock-a",
   "gradedAt": "2026-11-09T08:00:00+08:00",
   "scores": {
@@ -308,7 +506,7 @@ feedback/<id>.json
   "status": "graded",
   "gradedAt": "2026-11-09T08:00:00+08:00",
   "scores": { "objective": 24, "translation": 11, "writing": 10, "total": 45, "totalMax": 60 },
-  "report": "feedback/20260101-000000-0000.md"
+  "report": "feedback/20261108-235027-1501.md"
 }
 ```
 
@@ -319,7 +517,7 @@ feedback/<id>.json
 先给结论，再给最值得看的细节：
 
 ```
-批改完成：CET-6 模拟卷 A（101500-ab12）
+批改完成：CET-6 模拟卷 A（235027-1501）
 
 客观题 24/30。错题：
 - 28：你写 B，正确 I（memory）
@@ -332,7 +530,7 @@ feedback/<id>.json
 中文注解核对 8 处：正确 6，部分正确 1，错误 1（详见报告）。
 有 2 处字迹不确定，已在报告里标出，你确认后我可以改判。
 
-报告：feedback/20260101-000000-0000.md
+报告：feedback/20261108-235027-1501.md
 ```
 
 不要在对话里塞整份 30 行表格；报告里有。错题超过 8 个时，只列最典型的 5–8 个，其余指向报告。

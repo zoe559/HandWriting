@@ -8,11 +8,14 @@
 - 手写：支持手绘板/触控笔，压感控制笔宽；橡皮、撤销/重做、清空、阅读模式、缩放、自动保存。
 - 提交：每页合成 2x PNG，保存到 `submissions/`，并给你一条 `批改 <shortId>` 指令。
 - 学习中心：页面内查看提交历史、渲染批改报告、汇总错词本、管理/导入试卷。
+- 草稿纸 / 默写：自由写词句 → AI 识别 → 直接生成一篇不标位置的短文 → 圈出/下划线目标词 → AI 判错。
+- 写作练习：给题目 → 手写 5–8 句 → AI 审阅语法/拼写并给升级版 → 隐藏原文默写 → AI 对比。
 - 词汇巩固：把易错词放进一篇短文，你写中文词义，再由 AI 逐词检查；见下文的“错词文章”。
 - 隐私：所有文件都在本机项目目录下，不上传外部服务。工作区若在 OneDrive 中，文件会被 OneDrive 同步。
 
 > 当前包含 **CET-6 模拟卷 A · 文字部分**（原创仿真题，不含听力）：写作 1、选词填空 10、信息匹配 10、仔细阅读 10、翻译 1，共 30 道客观题 + 2 道主观题。  
-> 另含 **词汇巩固 · 错词文章 01**：把 12 个易错词放进一篇短文，专门练中文注解。
+> 另含 **词汇巩固 · 错词文章 01**：把 12 个易错词放进一篇短文，专门练中文注解。  
+> 还包含 **草稿纸 / 默写** 模板、**写作练习** 纸和 10 个写作题目；草稿识别、文章生成、写作审阅/默写对比由本地 AI 完成。
 
 ## 截图
 
@@ -21,6 +24,10 @@
 ![词汇巩固文章](docs/preview-vocab.png)
 
 ![学习中心 - 导入新卷](docs/preview-center.png)
+
+![写作练习](docs/preview-writing.png)
+
+![草稿纸 / 默写](docs/preview-memory.png)
 
 ## 你需要什么 / Requirements
 
@@ -35,7 +42,7 @@
 
 - **git clone**：`git clone https://github.com/zoe559/HandWriting.git`
 - **不带 git**：GitHub 页面右上角 **Code → Download ZIP**
-- **Release**：https://github.com/zoe559/HandWriting/releases/tag/v1.0.0（源码 zip）
+- **Release**：https://github.com/zoe559/HandWriting/releases/tag/v1.1.0（源码 zip）
 
 ## 快速开始
 
@@ -119,11 +126,43 @@
 
 以后想生成新的错词文章，对我说“根据最近的批改生成一篇错词文章”即可。我会用 `tools/error-words.mjs` 汇总易错词，再写新文章、加进试卷列表。
 
+## 草稿纸 / 默写
+
+“草稿纸”是自由练习区：写单词、短语或句子，AI 识别后**直接从这份草稿**生成一篇不标目标词位置的短文；你圈/划目标词，AI 判错。
+
+1. 顶部点 **草稿纸**，或打开：
+   `http://127.0.0.1:43110/?memory=drafts`
+2. 点 **新建草稿纸**（会清空旧笔迹，先确认），写完后点 **提交草稿纸**。
+3. 把 `识别草稿 <shortId>` 发到 AI 对话；AI 写回识别结果。
+4. 在 **草稿纸** 里核对拼写、取消不想用的词，点 **直接用这些词生成短文**。
+5. 把复制出的请求发给 AI；AI 生成 `kind: "memory"` 的 `memoryArticle` 文章，正文不预高亮目标词。
+6. 打开 **记忆文章**，圈出/下划线标出目标词；提交后发 `批改 <shortId>`。
+
+- 可选词句库：`data/memory-items.json`（个人学习数据，已加入 `.gitignore`，不要提交）。
+- 直接链接：`?memory=drafts`、`?memory=items`、`?memory=articles`。
+- 长句会作为文章素材，不放进 `targets`；标记目标只放单词/短语。
+
+## 写作练习
+
+“写作”是作文练习：选题 → 手写 **5–8 句** → AI 审阅语法/拼写并给同长度升级版 → 你隐藏原文默写 → AI 对比。
+
+1. 顶部点 **写作**，或打开：
+   `http://127.0.0.1:43110/?writing=new`
+2. 选预设题目（`data/writing-topics.json`，10 个）或直接改成自定义题目；点 **开始写**。
+3. 手写 5–8 句，点 **提交作文**，把 `批改 <shortId>` 发到 AI 对话。
+4. AI 返回：原文转写、逐句拼写/语法/搭配问题、修正版、同长度高分升级版、可复用表达。
+5. 打开 **写作** → **写作记录**，点 **默写升级版**；原文隐藏，在空白页默写。
+6. 提交默写，发 `批改 <shortId>`；AI 对比升级版，标出漏词、拼写、词序和改写。
+
+- 反馈 JSON：`writing-review` / `writing-dictation`。
+- 直接链接：`?writing=new`、`?writing=records`。
+- 写作审阅/默写对比仍由本地 AI 完成；应用负责出题、保存、展示和隐藏原文。
+
 ## 界面说明
 
 | 区域 | 说明 |
 |---|---|
-| 顶部 | 选卷、计时、保存状态、学习中心、使用说明、设备测试 |
+| 顶部 | 选卷、计时、保存状态、学习中心、草稿纸、写作、使用说明、设备测试 |
 | 工具栏 | 蓝/红/黑、细/中/粗、笔、橡皮、撤销、重做、清空本页、阅读模式、缩放、上一页/下一页 |
 | 试卷 | 每页 A4；右侧虚线右边是中文注解留白 |
 | 底部 | 当前笔迹数、「提交批改」 |
@@ -182,10 +221,12 @@ cet6-handwriting-practice/
 ├─ public/
 │  ├─ index.html
 │  ├─ styles.css
-│  └─ js/                    # 排版、渲染、手写、提交、学习中心
+│  └─ js/                    # 排版、渲染、手写、提交、学习中心、草稿纸、写作
 ├─ data/
-│  ├─ papers.json            # 试卷（不含答案，会通过 HTTP 发给浏览器）
-│  └─ keys.json              # 答案键（只读文件，不通过 HTTP 暴露）
+│  ├─ papers.json            # 试卷/草稿纸/写作纸（不含答案，会通过 HTTP 发给浏览器）
+│  ├─ keys.json              # 答案键（只读文件，不通过 HTTP 暴露）
+│  ├─ writing-topics.json    # 写作预设题目
+│  └─ memory-items.json      # 默写词句库（个人数据，gitignore）
 ├─ submissions/              # 每次提交：meta/layout/page PNG/strokes（gitignore）
 ├─ feedback/                 # 批改报告：<id>.md / <id>.json（gitignore）
 ├─ docs/                     # README 截图
@@ -217,6 +258,8 @@ cet6-handwriting-practice/
 | `answerLines` | 翻译/写作横线（`count`、`label`） |
 | `vocabArticle` | 词汇文章（`title`、`note`、`text`、`targets[].number/word`） |
 | `vocabTable` | 词汇注解表（`items[].number/word`，每行一条横线） |
+| `draftPage` | 草稿纸横线页（`lines`、`label`） |
+| `memoryArticle` | 记忆文章（`title`、`note`、`text`、`targets[].word/kind`；正文不预高亮） |
 | `pageBreak` | 强制从新页开始 |
 
 编号建议按六级：选词 26–35、匹配 36–45、阅读 46–55。每个数字在整卷内唯一。
@@ -284,6 +327,8 @@ cet6-handwriting-practice/
 - 不做听力音频、口语、自动 OCR 判卷、官方 CET-6 分数。
 - 手写判读是视觉识别，清晰书写可靠；连笔/潦草可能误读，报告会标“字迹不确定”并请你确认。
 - 答案键在 `data/keys.json` 里，网页正常界面不显示；不要把它复制到 `public/` 或 `submissions/`。
+- `data/memory-items.json` 是默写词句库，属于个人学习数据，已加入 `.gitignore`；不要提交。
+- `submissions/`、`feedback/`、`tmp/` 也都被 `.gitignore` 排除；公开仓库只保留代码和原创题库。
 
 ## 常见问题
 
@@ -312,6 +357,9 @@ cet6-handwriting-practice/
 - 答案键：`data/keys.json`
 - 裁图：`tools/crop.py`
 - 易错词汇总：`tools/error-words.mjs`
+- 草稿识别 / 记忆文章标记：`GRADING.md` 第 0.2–0.4 节
+- 写作审阅 / 升级版默写对比：`GRADING.md` 第 0.5–0.6 节
+- 写作题目：`data/writing-topics.json`
 
 用户说「批改」时，先按 `GRADING.md` 找最新未批改提交；不要凭空猜答案。
 

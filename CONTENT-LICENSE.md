@@ -6,9 +6,10 @@ The **original practice content** in this repository is licensed under
 Scope:
 
 - `data/papers.json` — the mock CET-6-style papers, reading passages,
-  vocabulary articles and prompts authored for this project.
+  vocabulary articles, draft/writing templates and prompts authored for this project.
 - `data/keys.json` — the answer keys, explanations, reference translations
   and sample essays authored for those papers.
+- `data/writing-topics.json` — the original writing prompts authored for this project.
 - The project documentation that is not code (README/GRADING text, screenshots
   of original blank worksheets).
 

@@ -3,6 +3,8 @@ import { svgForPage } from './render.js';
 import { InkBoard, PEN_COLORS, PEN_WIDTHS } from './ink.js';
 import { api } from './api.js';
 import { createLearningCenter } from './center.js';
+import { createMemoryCenter } from './memory.js';
+import { createWritingCenter } from './writing.js';
 import {
   buildSubmissionPayload,
   submitPayload,
@@ -19,6 +21,8 @@ const el = {
   timer: $('#timer'),
   saveState: $('#saveState'),
   centerBtn: $('#centerBtn'),
+  memoryBtn: $('#memoryBtn'),
+  writingBtn: $('#writingBtn'),
   helpBtn: $('#helpBtn'),
   deviceBtn: $('#deviceBtn'),
   pages: $('#pages'),
@@ -27,6 +31,7 @@ const el = {
   prevBtn: $('#prevBtn'),
   nextBtn: $('#nextBtn'),
   submitBtn: $('#submitBtn'),
+  hint: $('#hint'),
   penBtn: $('#penBtn'),
   eraserBtn: $('#eraserBtn'),
   undoBtn: $('#undoBtn'),
@@ -60,6 +65,10 @@ const state = {
   debug: false,
   debugInk: false,
   booted: false,
+  writingPrompt: '',
+  writingTopic: '',
+  writingMode: 'review',
+  writingSource: '',
 };
 
 function h(tag, attrs = {}, ...children) {
@@ -191,6 +200,10 @@ async function boot() {
     state.booted = true;
     const centerParam = new URLSearchParams(location.search).get('center');
     if (centerParam) setTimeout(() => center.open(centerParam), 80);
+    const memoryParam = new URLSearchParams(location.search).get('memory');
+    if (memoryParam !== null) setTimeout(() => memory.open(memoryParam || 'drafts'), 80);
+    const writingParam = new URLSearchParams(location.search).get('writing');
+    if (writingParam !== null) setTimeout(() => writing.open(writingParam || 'new'), 80);
   } catch (err) {
     showBootError(err);
   }
@@ -199,9 +212,13 @@ async function boot() {
 function fillPaperSelect() {
   el.paperSelect.replaceChildren();
   for (const paper of state.papers) {
-    el.paperSelect.append(
-      h('option', { value: paper.id }, `${paper.title}（${paper.itemCount} 题）`),
-    );
+    const label =
+      paper.kind === 'draft' || paper.kind === 'writing'
+        ? paper.title
+        : paper.kind === 'memory'
+          ? `记忆：${paper.title}`
+          : `${paper.title}（${paper.itemCount} 题）`;
+    el.paperSelect.append(h('option', { value: paper.id }, label));
   }
 }
 
@@ -231,23 +248,42 @@ function showBootError(err) {
   setSaveState('加载失败');
 }
 
-async function loadPaper(paperId) {
+async function loadPaper(paperId, options = {}) {
   setSaveState('加载中…');
   const data = await api.paper(paperId);
   if (!data || !data.paper) throw new Error('试卷数据为空');
-  if (state.board) saveDraft();
+  if (state.board && !options.fresh) saveDraft();
 
   state.paper = data.paper;
   state.layout = layoutPaper(state.paper);
   state.currentPage = 1;
   state.note = '';
   state.lastSubmitted = null;
+  state.writingPrompt = '';
+  state.writingTopic = '';
+  state.writingMode = 'review';
+  state.writingSource = '';
+  if (state.paper.kind === 'writing') {
+    const promptBlock = (state.paper.sections || [])
+      .flatMap((section) => section.blocks || [])
+      .find((block) => block.type === 'prompt');
+    state.writingPrompt = promptBlock ? String(promptBlock.text || '') : '';
+  }
   state.startedAt = Date.now();
   state.submitting = false;
   state.modalLocked = false;
 
+  updatePaperChrome();
   renderPaper();
-  restoreDraft();
+  if (options.fresh) {
+    try {
+      localStorage.removeItem(draftKey(paperId));
+    } catch {
+      /* ignore */
+    }
+  } else {
+    restoreDraft();
+  }
   el.paperSelect.value = paperId;
   document.title = `${state.paper.title} · CET-6 手写练习台`;
   localStorage.setItem('cet6-practice:last-paper', paperId);
@@ -255,13 +291,71 @@ async function loadPaper(paperId) {
   applyZoom(state.zoom);
   updateInkCount();
   updatePageLabel();
-  setSaveState('就绪');
+  setSaveState(options.fresh ? '新草稿' : '就绪');
   window.scrollTo({ top: 0, behavior: 'auto' });
 
   const params = new URLSearchParams(location.search);
   const pageParam = Number(params.get('page'));
   if (pageParam) requestAnimationFrame(() => scrollToPage(pageParam, false));
   if (state.debugInk) requestAnimationFrame(addDemoInk);
+}
+
+async function startWriting(prompt, options = {}) {
+  const text = String(prompt || '').trim();
+  if (!text) throw new Error('题目不能为空');
+  closeModal();
+  await loadPaper('writing', { fresh: true });
+  state.writingPrompt = text;
+  state.writingMode = options.mode === 'dictation' ? 'dictation' : 'review';
+  state.writingSource = String(options.source || '');
+  state.writingTopic = String(options.topic || '');
+  const promptBlock = (state.paper.sections || [])
+    .flatMap((section) => section.blocks || [])
+    .find((block) => block.type === 'prompt');
+  if (promptBlock) {
+    promptBlock.text =
+      state.writingMode === 'dictation'
+        ? `题目：${text}\n\n默写刚才的升级版。原文已隐藏；凭记忆写出完整段落，不必逐字，但尽量还原句式和用词。`
+        : `题目：${text}\n\n要求：写 5–8 个连贯的句子。先保证意思清楚、语法和拼写基本正确；提交后 AI 会逐句审阅并给升级版。`;
+  }
+  state.layout = layoutPaper(state.paper);
+  updatePaperChrome();
+  renderPaper();
+  state.startedAt = Date.now();
+  setSaveState('新写作');
+  updateInkCount();
+  updatePageLabel();
+  window.scrollTo({ top: 0, behavior: 'auto' });
+}
+
+function updatePaperChrome() {
+  const kind = state.paper && state.paper.kind;
+  if (el.submitBtn) {
+    el.submitBtn.textContent =
+      kind === 'draft'
+        ? '提交草稿纸'
+        : kind === 'memory'
+          ? '提交标记'
+          : kind === 'writing'
+            ? state.writingMode === 'dictation'
+              ? '提交默写'
+              : '提交作文'
+            : '提交批改';
+  }
+  if (el.hint) {
+    el.hint.textContent =
+      kind === 'draft'
+        ? '草稿纸：写单词、短语或句子；提交后 AI 识别，识别结果确认后进入词句库。'
+        : kind === 'memory'
+          ? '在文中圈出或下划线标出目标词/短语；不要涂黑，写清楚即可。'
+          : kind === 'writing'
+            ? state.writingMode === 'dictation'
+              ? '默写刚才的升级版；原文已隐藏，凭记忆写完整段落。'
+              : '写 5–8 句连贯的话；先保证意思和语法，提交后 AI 会给逐句修正和升级版。'
+            : kind === 'vocab'
+              ? '在文章右侧或行间写出目标词的中文意思；提交后 AI 逐词核对。'
+              : '答案写在每题右侧「答」框；选词填空写文内横线；中文注解写右侧留白。';
+  }
 }
 
 function renderPaper() {
@@ -556,6 +650,16 @@ function openHelp() {
         {},
         '顶部「学习中心」可以看提交历史、直接渲染批改报告、汇总错词本，以及管理/导入试卷；不需要去翻  文件夹。',
       ),
+      h(
+        'p',
+        {},
+        '顶部「草稿纸」是默写区：写词句 → 提交识别 → 确认词句库 → 生成不标目标词位置的短文 → 圈出/下划线标记 → AI 判错。',
+      ),
+      h(
+        'p',
+        {},
+        '顶部「写作」是作文练习：选题 → 手写 5–8 句 → AI 审阅并给升级版 → 隐藏原文默写 → AI 对比。',
+      ),
       h('h3', {}, '快捷键'),
       h(
         'ul',
@@ -704,6 +808,10 @@ function openSubmitModal() {
   if (!state.board || !state.layout) return;
   if (state.submitting) return;
   if (!state.board.hasInk() && !confirm('还没有书写痕迹，仍然提交吗？')) return;
+  const isDraft = state.paper.kind === 'draft';
+  const isMemory = state.paper.kind === 'memory';
+  const isWriting = state.paper.kind === 'writing';
+  const isDictation = isWriting && state.writingMode === 'dictation';
 
   const note = h('textarea', {
     id: 'submitNote',
@@ -715,7 +823,11 @@ function openSubmitModal() {
     state.note = note.value;
   });
 
-  const submit = h('button', { class: 'btn primary', type: 'button' }, '生成并提交');
+  const submit = h(
+    'button',
+    { class: 'btn primary', type: 'button' },
+    isDraft ? '生成并提交识别' : isDictation ? '生成并提交默写' : isWriting ? '生成并提交作文' : '生成并提交',
+  );
   const cancel = h('button', { class: 'btn', type: 'button' }, '取消');
   cancel.addEventListener('click', closeModal);
   submit.addEventListener('click', () => {
@@ -727,16 +839,22 @@ function openSubmitModal() {
     h(
       'div',
       {},
-      h('h2', {}, '提交批改'),
+      h('h2', {}, isDraft ? '提交草稿纸' : isMemory ? '提交标记' : isWriting ? (isDictation ? '提交默写' : '提交作文') : '提交批改'),
       h(
         'p',
         { class: 'muted' },
-        '提交后会把每一页的文字和笔迹合成为 PNG，保存到本机 submissions/，然后给你一条批改指令。',
+        isDraft
+          ? '提交后会把草稿页合成为 PNG，保存到本机，并给你一条「识别草稿」指令。'
+          : isWriting
+            ? isDictation
+              ? '提交后会保存默写页面；AI 会读取刚才的升级版，检查你的默写准确度。'
+              : '提交后会保存作文页面；AI 会审阅语法/拼写，给逐句修正和升级版。'
+            : '提交后会把每一页的文字和笔迹合成为 PNG，保存到本机 submissions/，然后给你一条批改指令。',
       ),
       h(
         'div',
         { class: 'summary' },
-        h('div', {}, h('span', {}, '试卷'), h('b', {}, state.paper.title)),
+        h('div', {}, h('span', {}, isDraft ? '草稿纸' : isWriting ? '写作' : '试卷'), h('b', {}, state.paper.title)),
         h('div', {}, h('span', {}, '页数'), h('b', {}, String(state.layout.pages.length))),
         h('div', {}, h('span', {}, '笔迹'), h('b', {}, String(state.board.count()))),
         h('div', {}, h('span', {}, '用时'), h('b', {}, formatDuration(elapsedSec()))),
@@ -789,6 +907,10 @@ async function doSubmit(note) {
         }
       },
     });
+    payload.writingPrompt = state.writingPrompt || '';
+    payload.writingTopic = state.writingTopic || '';
+    payload.writingMode = state.writingMode || 'review';
+    payload.writingSource = state.writingSource || '';
     const result = await submitPayload(payload);
     state.submitting = false;
     state.modalLocked = false;
@@ -810,18 +932,66 @@ async function doSubmit(note) {
 
 function showSubmitSuccess(result) {
   const instruction = result.instruction || `批改 ${result.shortId}`;
+  const isDraft = result.paperKind === 'draft' || state.paper.kind === 'draft';
+  const isMemory = result.paperKind === 'memory' || state.paper.kind === 'memory';
+  const isWriting = result.paperKind === 'writing' || state.paper.kind === 'writing';
+  const isDictation = isWriting && state.writingMode === 'dictation';
   setSaveState(`已提交 ${result.shortId}`, `回到对话框发送：${instruction}`);
   const code = h('code', { text: instruction });
   const copy = h('button', { class: 'btn', type: 'button' }, '复制指令');
   copy.addEventListener('click', () => copyText(instruction));
   const close = h('button', { class: 'btn primary', type: 'button' }, '关闭');
   close.addEventListener('click', closeModal);
+  const memoryOpen = h(
+    'button',
+    {
+      class: 'btn',
+      type: 'button',
+      onclick: () => {
+        closeModal();
+        memory.open('drafts');
+      },
+    },
+    '打开草稿纸中心',
+  );
+  const writingOpen = h(
+    'button',
+    {
+      class: 'btn',
+      type: 'button',
+      onclick: () => {
+        closeModal();
+        writing.open('records');
+      },
+    },
+    '打开写作中心',
+  );
   openModal(
     h(
       'div',
       {},
-      h('h2', {}, '已提交，等待批改'),
-      h('p', {}, '页面已经保存到本机。现在回到 AI 对话，发送下面这条指令：'),
+      h(
+        'h2',
+        {},
+        isDraft
+          ? '已提交草稿，等待识别'
+          : isMemory
+            ? '已提交标记，等待批改'
+            : isWriting
+              ? isDictation
+                ? '已提交默写，等待对比'
+                : '已提交作文，等待审阅'
+              : '已提交，等待批改',
+      ),
+      h(
+        'p',
+        {},
+        isDraft
+          ? '草稿已保存到本机。现在回到 AI 对话，发送下面这条「识别草稿」指令：'
+          : isWriting
+            ? '作文/默写页面已保存到本机。现在回到 AI 对话，发送下面这条指令：'
+            : '页面已经保存到本机。现在回到 AI 对话，发送下面这条指令：',
+      ),
       h(
         'div',
         { class: 'result-box' },
@@ -832,9 +1002,17 @@ function showSubmitSuccess(result) {
       h(
         'p',
         {},
-        '发送后，我会读取你的页面图片和答案键，逐题判断对错、核对中文注解，并给出翻译/写作反馈。',
+        isDraft
+          ? 'AI 识别完成后，打开「草稿纸」→ 草稿纸，刷新并确认识别结果；确认后的词句会进入词句库。'
+          : isMemory
+            ? 'AI 会检查你在文章里圈出/下划线的目标词，给出标记对错和遗漏。报告可在学习中心查看。'
+            : isWriting
+              ? isDictation
+                ? 'AI 会读取刚才的升级版，检查你的默写准确度、漏词和拼写，并给对比报告。'
+                : 'AI 会转写你的句子，逐句改语法/拼写，并给一版同长度的高分升级版；之后可以默写升级版。'
+              : '发送后，我会读取你的页面图片和答案键，逐题判断对错、核对中文注解，并给出翻译/写作反馈。',
       ),
-      h('div', { class: 'modal-actions' }, close),
+      h('div', { class: 'modal-actions' }, isDraft ? memoryOpen : null, isWriting ? writingOpen : null, close),
     ),
   );
 }
@@ -1067,6 +1245,39 @@ const center = createLearningCenter({
   isOpen: () => !el.modal.hidden,
 });
 
+const memory = createMemoryCenter({
+  state,
+  h,
+  toast,
+  openModal,
+  closeModal,
+  refreshPapers,
+  loadPaper: async (paperId) => {
+    closeModal();
+    await loadPaper(paperId);
+  },
+  newDraft: async () => {
+    if (state.board && state.board.hasInk() && !confirm('新建草稿纸会清空当前页面上的笔迹，继续吗？')) {
+      return;
+    }
+    closeModal();
+    await loadPaper('draft', { fresh: true });
+  },
+  setWide: (wide) => el.modal.classList.toggle('wide', Boolean(wide)),
+  isOpen: () => !el.modal.hidden,
+});
+
+const writing = createWritingCenter({
+  state,
+  h,
+  toast,
+  openModal,
+  closeModal,
+  startWriting,
+  setWide: (wide) => el.modal.classList.toggle('wide', Boolean(wide)),
+  isOpen: () => !el.modal.hidden,
+});
+
 el.centerBtn.addEventListener('click', () => {
   if (state.submitting) {
     toast('正在提交，请稍候再打开学习中心。');
@@ -1075,6 +1286,22 @@ el.centerBtn.addEventListener('click', () => {
   center.open('history');
 });
 
-window.__practice = { state, el, center };
+el.memoryBtn.addEventListener('click', () => {
+  if (state.submitting) {
+    toast('正在提交，请稍候再打开草稿纸。');
+    return;
+  }
+  memory.open('drafts');
+});
+
+el.writingBtn.addEventListener('click', () => {
+  if (state.submitting) {
+    toast('正在提交，请稍候再打开写作中心。');
+    return;
+  }
+  writing.open('new');
+});
+
+window.__practice = { state, el, center, memory, writing };
 
 boot();

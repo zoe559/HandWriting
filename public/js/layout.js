@@ -578,6 +578,107 @@ export function layoutPaper(paper) {
     page.y += 6;
   }
 
+  function drawDraftPage(block) {
+    const label = block.label ? String(block.label) : 'Draft';
+    const lineCount = Math.max(1, Math.min(40, Number(block.lines) || 24));
+    ensure(24);
+    addText(`${label} · 自由书写`, MARGIN_X, page.y + 11, FONTS.small);
+    page.y += 22;
+    const areaStart = page.y;
+    for (let i = 1; i <= lineCount; i++) {
+      if (page.y + 32 > BOTTOM) break;
+      const lineY = page.y + 30;
+      addLine(MARGIN_X, lineY, PAGE_W - MARGIN_X, lineY, '#d9dee5', 1);
+      if (i % 5 === 0) addText(String(i), MARGIN_X - 14, lineY - 4, FONTS.lineNo, 'end');
+      page.y += 32;
+    }
+    page.items.push({
+      kind: 'draftArea',
+      label,
+      x: MARGIN_X,
+      y: areaStart,
+      w: FULL_W,
+      h: Math.max(10, page.y - areaStart),
+    });
+    page.y += 8;
+  }
+
+  function drawMemoryArticle(block) {
+    const title = block.title || '';
+    const note = block.note || '';
+    const targets = (block.targets || [])
+      .map((target) => ({
+        word: String(target.word || '').trim(),
+        kind: target.kind || 'word',
+      }))
+      .filter((target) => target.word);
+
+    if (title) {
+      ensure(32);
+      addText(title, MARGIN_X, page.y + 18, FONTS.articleTitle);
+      page.y += 34;
+    }
+    if (note) {
+      const noteLines = wrapText(note, FONTS.small, FULL_W);
+      ensure(noteLines.length * 19);
+      drawWrapped(noteLines, MARGIN_X, FONTS.small, { lineHeight: 19 });
+      page.y += 8;
+    }
+
+    if (block.showWordList !== false && targets.length) {
+      ensure(28);
+      addText('目标词（自己在文中找到并圈出或下划线，不要涂黑）', MARGIN_X, page.y + 11, FONTS.small);
+      page.y += 20;
+      const wordLine = targets.map((target) => target.word).join('  ·  ');
+      const wordLines = wrapText(wordLine, FONTS.word, FULL_W);
+      drawWrapped(wordLines, MARGIN_X, FONTS.word, { lineHeight: 23 });
+      page.y += 10;
+    }
+
+    const found = new Set();
+    const paras = String(block.text || '').split(/\n\s*\n/);
+    for (const para of paras) {
+      if (!para.trim()) continue;
+      const lines = wrapText(para, FONTS.body, BODY_W);
+      if (!lines.length) continue;
+      ensure(Math.min(lines.length * FONTS.body.lh, BOTTOM - CONTENT_TOP));
+      for (const line of lines) {
+        ensure(FONTS.body.lh);
+        const baseline = page.y + FONTS.body.size;
+        addText(line, MARGIN_X, baseline, FONTS.body);
+        recordLine(line, MARGIN_X, baseline, FONTS.body);
+        for (const target of targets) {
+          const re = new RegExp(`\\b${escapeRegExp(target.word)}\\b`, 'gi');
+          let match;
+          while ((match = re.exec(line))) {
+            found.add(target.word.toLowerCase());
+            const x = MARGIN_X + measure(line.slice(0, match.index), FONTS.body);
+            const width = measure(match[0], FONTS.body);
+            page.items.push({
+              kind: 'memoryTarget',
+              word: target.word,
+              targetKind: target.kind,
+              x,
+              y: baseline - 16,
+              w: width,
+              h: 23,
+            });
+          }
+        }
+        page.y += FONTS.body.lh;
+      }
+      page.y += 12;
+    }
+
+    const missing = targets.filter((target) => !found.has(target.word.toLowerCase()));
+    if (missing.length) {
+      console.warn('memoryArticle 中没有找到目标词:', missing.map((target) => target.word).join(', '));
+      addText('排版提示：有目标词未在文章中找到，请检查生成数据。', MARGIN_X, page.y + 11, FONTS.small);
+      page.y += 20;
+    }
+    page.y += 4;
+  }
+
   function drawBlock(block) {
     switch (block.type) {
       case 'prompt':
@@ -610,6 +711,12 @@ export function layoutPaper(paper) {
       case 'vocabTable':
         drawVocabTable(block);
         break;
+      case 'draftPage':
+        drawDraftPage(block);
+        break;
+      case 'memoryArticle':
+        drawMemoryArticle(block);
+        break;
       case 'pageBreak':
         startPage(currentSection);
         page.y = CONTENT_TOP;
@@ -628,7 +735,30 @@ export function layoutPaper(paper) {
 
   for (const p of pages) {
     const isVocabPage = p.items.some((it) => it.kind === 'vocab');
+    const isDraftPage = p.items.some((it) => it.kind === 'draftArea');
+    const isMemoryPage = p.items.some((it) => it.kind === 'memoryTarget');
     const isAnswerPage = p.items.some((it) => it.kind === 'answerArea') || isVocabPage;
+    const headerKind =
+      paper.kind === 'vocab'
+        ? 'CET-6 · 词汇巩固'
+        : paper.kind === 'draft'
+          ? 'CET-6 · 草稿纸'
+          : paper.kind === 'memory'
+            ? 'CET-6 · 记忆文章'
+            : paper.kind === 'writing'
+              ? 'CET-6 · 写作'
+              : 'CET-6 · 文字部分';
+    const pageHint = isVocabPage
+      ? '请写出单词在语境中的中文义'
+      : isMemoryPage
+        ? '圈出或下划线标出目标词'
+        : isDraftPage
+          ? '自由书写，提交后 AI 识别'
+          : paper.kind === 'writing'
+            ? '写 5–8 句连贯的话；提交后 AI 审阅'
+            : isAnswerPage
+              ? '中文注解可写行间或空白处'
+              : '右侧留白可写中文注解';
     const header = [
       { type: 'rect', x: 0, y: 0, w: PAGE_W, h: PAGE_H, fill: '#ffffff' },
       { type: 'line', x1: MARGIN_X, y1: 52, x2: PAGE_W - MARGIN_X, y2: 52, stroke: '#eef0f2', lw: 1 },
@@ -637,7 +767,7 @@ export function layoutPaper(paper) {
         type: 'text',
         x: PAGE_W - MARGIN_X,
         y: 34,
-        text: paper.kind === 'vocab' ? 'CET-6 · 词汇巩固' : 'CET-6 · 文字部分',
+        text: headerKind,
         font: FONTS.footer,
         anchor: 'end',
       },
@@ -662,11 +792,7 @@ export function layoutPaper(paper) {
         type: 'text',
         x: PAGE_W - MARGIN_X,
         y: 1090,
-        text: isVocabPage
-          ? `第 ${p.index} / ${pages.length} 页 · 请写出单词在语境中的中文义`
-          : isAnswerPage
-            ? `第 ${p.index} / ${pages.length} 页 · 中文注解可写行间或空白处`
-            : `第 ${p.index} / ${pages.length} 页 · 右侧留白可写中文注解`,
+        text: `第 ${p.index} / ${pages.length} 页 · ${pageHint}`,
         font: FONTS.footer,
         anchor: 'end',
       },

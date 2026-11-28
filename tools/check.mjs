@@ -18,6 +18,8 @@ const ALLOWED = new Set([
   'answerLines',
   'vocabArticle',
   'vocabTable',
+  'draftPage',
+  'memoryArticle',
   'pageBreak',
 ]);
 
@@ -69,6 +71,8 @@ function checkPaper(paper, keysData) {
 
   let hasVocabArticle = false;
   let hasVocabTable = false;
+  let hasDraftPage = false;
+  let hasMemoryArticle = false;
   const vocabTargets = [];
   const vocabTableWords = [];
 
@@ -140,6 +144,33 @@ function checkPaper(paper, keysData) {
             }
           }
         }
+      } else if (block.type === 'draftPage') {
+        hasDraftPage = true;
+        const lines = Number(block.lines);
+        if (!Number.isFinite(lines) || lines < 1 || lines > 40) {
+          fail(`${label} ${where}: draftPage.lines 必须是 1-40`);
+        }
+      } else if (block.type === 'memoryArticle') {
+        hasMemoryArticle = true;
+        if (typeof block.text !== 'string' || !block.text.trim()) {
+          fail(`${label} ${where}: text 为空`);
+        }
+        if (!Array.isArray(block.targets) || !block.targets.length) {
+          fail(`${label} ${where}: targets 为空`);
+        } else {
+          for (const target of block.targets) {
+            if (typeof target.word !== 'string' || !target.word.trim()) {
+              fail(`${label} ${where}: target.word 为空`);
+              continue;
+            }
+            if (block.text) {
+              const re = new RegExp(`\\b${escapeRegExp(target.word.trim())}\\b`, 'i');
+              if (!re.test(block.text)) {
+                fail(`${label} ${where}: 文章中没有找到目标词 ${target.word}`);
+              }
+            }
+          }
+        }
       } else if (block.type === 'answerLines') {
         const count = Number(block.count);
         if (!Number.isFinite(count) || count < 1 || count > 60) {
@@ -157,7 +188,8 @@ function checkPaper(paper, keysData) {
     }
   }
 
-  if (paper.kind === 'vocab') {
+  const kind = paper.kind || 'exam';
+  if (kind === 'vocab') {
     if (!hasVocabArticle) fail(`${label}: kind=vocab 但缺少 vocabArticle`);
     if (!hasVocabTable) fail(`${label}: kind=vocab 但缺少 vocabTable`);
     const missingWords = vocabTargets.filter((word) => !vocabTableWords.includes(word));
@@ -169,16 +201,24 @@ function checkPaper(paper, keysData) {
       warn(`${label}: vocabTable 有文章 target 之外词: ${extraWords.join(', ')}`);
     }
   }
+  if (kind === 'draft' && !hasDraftPage) {
+    fail(`${label}: kind=draft 但缺少 draftPage`);
+  }
+  if (kind === 'memory' && !hasMemoryArticle) {
+    fail(`${label}: kind=memory 但缺少 memoryArticle`);
+  }
 
   const key = keysData && keysData[paper.id];
   if (!key) {
-    warn(`${label}: keys.json 中没有同名 key（批改/错词本会缺少答案）`);
+    if (!['writing', 'draft', 'memory'].includes(kind)) {
+      warn(`${label}: keys.json 中没有同名 key（批改/错词本会缺少答案）`);
+    }
     return;
   }
   if (key.paperId && key.paperId !== paper.id) {
     fail(`${label}: keys.paperId=${key.paperId} 与 paper.id 不一致`);
   }
-  if (paper.kind === 'vocab') {
+  if (kind === 'vocab') {
     if (!Array.isArray(key.items) || !key.items.length) {
       fail(`${label}: vocab keys 缺少 items`);
     } else if (key.items.length !== numbers.size) {

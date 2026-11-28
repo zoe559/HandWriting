@@ -1,0 +1,54 @@
+{
+  "topics": [
+    {
+      "id": "deep-reading",
+      "title": "Deep reading in a distracted age",
+      "prompt": "Write about why deep reading still matters in an age of constant notifications. Use a clear topic sentence, two supporting ideas, and a short conclusion."
+    },
+    {
+      "id": "part-time-jobs",
+      "title": "Should college students take part-time jobs?",
+      "prompt": "Some students take part-time jobs while studying. State your view and support it with two reasons. Use a clear topic sentence and a short conclusion."
+    },
+    {
+      "id": "stress",
+      "title": "How to deal with stress in college",
+      "prompt": "Describe one or two practical ways college students can manage stress. Explain why they work and give a brief example."
+    },
+    {
+      "id": "failure",
+      "title": "The value of failure",
+      "prompt": "Write about a time when failure taught you something useful. Explain what happened, what you learned, and how it changed your approach."
+    },
+    {
+      "id": "online-learning",
+      "title": "Online learning vs traditional classrooms",
+      "prompt": "Compare online learning with traditional classroom learning. State which one you prefer and support your choice with two reasons."
+    },
+    {
+      "id": "ai-language",
+      "title": "The role of AI in language learning",
+      "prompt": "How can AI tools help language learners? Describe one benefit and one risk, and give your own view on how to use them wisely."
+    },
+    {
+      "id": "traditional-culture",
+      "title": "Why we should protect traditional culture",
+      "prompt": "Explain why traditional culture is worth protecting. Give two reasons and suggest one practical way young people can help."
+    },
+    {
+      "id": "exercise",
+      "title": "The benefits of regular exercise",
+      "prompt": "Write about the benefits of regular exercise for college students. Use two specific benefits and a short conclusion."
+    },
+    {
+      "id": "good-friend",
+      "title": "What makes a good friend",
+      "prompt": "Describe the qualities of a good friend. Choose two qualities, explain them with examples, and end with a short conclusion."
+    },
+    {
+      "id": "small-habits",
+      "title": "A small habit that changed my life",
+      "prompt": "Write about a small habit that has made a difference in your life. Explain what the habit is, how you started it, and what changed."
+    }
+  ]
+}

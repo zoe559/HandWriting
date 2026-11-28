@@ -53,6 +53,27 @@ export const api = {
   errorWords() {
     return request('/api/error-words');
   },
+  writingTopics() {
+    return request('/api/writing-topics');
+  },
+  memoryItems() {
+    return request('/api/memory-items');
+  },
+  addMemoryItems(items) {
+    return request('/api/memory-items', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    });
+  },
+  updateMemoryItem(id, patch) {
+    return request(`/api/memory-items/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+  deleteMemoryItem(id) {
+    return request(`/api/memory-items/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
   importPaper(payload) {
     return request('/api/papers/import', {
       method: 'POST',

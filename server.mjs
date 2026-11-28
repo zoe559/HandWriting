@@ -7,12 +7,13 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 
 const APP_ID = 'cet6-practice';
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = path.join(__dirname, 'data');
 const SUBS_DIR = path.join(__dirname, 'submissions');
 const FEEDBACK_DIR = path.join(__dirname, 'feedback');
+const MEMORY_FILE = path.join(DATA_DIR, 'memory-items.json');
 const PORT_START = Number(process.env.PRACTICE_PORT || 43110);
 const PORT_TRIES = 10;
 const MAX_BODY = 96 * 1024 * 1024;
@@ -105,6 +106,8 @@ function countItems(paper) {
         n += Array.isArray(block.items) ? block.items.length : 0;
       } else if (block.type === 'clozePassage') {
         n += (String(block.text || '').match(/\[\[\d+\]\]/g) || []).length;
+      } else if (block.type === 'memoryArticle') {
+        n += Array.isArray(block.targets) ? block.targets.length : 0;
       }
     }
   }
@@ -126,6 +129,37 @@ function summarize(paper) {
 async function loadPapers() {
   const data = await readJson(path.join(DATA_DIR, 'papers.json'));
   return Array.isArray(data.papers) ? data.papers : [];
+}
+
+const MEMORY_KINDS = new Set(['word', 'phrase', 'sentence']);
+
+function memoryText(value) {
+  return String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
+function memoryKind(value) {
+  return MEMORY_KINDS.has(value) ? value : 'word';
+}
+
+function memoryId() {
+  return `m-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+}
+
+function sortMemoryItems(items) {
+  return [...items].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+
+async function loadMemoryItems() {
+  try {
+    const data = await readJson(MEMORY_FILE);
+    return Array.isArray(data.items) ? data.items : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveMemoryItems(items) {
+  await writeJson(MEMORY_FILE, { items: sortMemoryItems(items) });
 }
 
 function readBody(req) {
@@ -218,6 +252,8 @@ const ALLOWED_BLOCKS = new Set([
   'answerLines',
   'vocabArticle',
   'vocabTable',
+  'memoryArticle',
+  'draftPage',
   'pageBreak',
 ]);
 
@@ -299,6 +335,26 @@ function validateImportedPaper(paper) {
             }
           }
           break;
+        case 'memoryArticle':
+          if (typeof block.text !== 'string' || !block.text.trim()) {
+            throw importError('memoryArticle.text 不能为空');
+          }
+          if (!Array.isArray(block.targets) || !block.targets.length) {
+            throw importError('memoryArticle.targets 必须是非空数组');
+          }
+          for (const target of block.targets) {
+            if (typeof target.word !== 'string' || !target.word.trim()) {
+              throw importError('memoryArticle.targets[].word 不能为空');
+            }
+          }
+          break;
+        case 'draftPage': {
+          const lines = Number(block.lines);
+          if (!Number.isFinite(lines) || lines < 1 || lines > 40) {
+            throw importError('draftPage.lines 必须是 1–40');
+          }
+          break;
+        }
         case 'answerLines': {
           const count = Number(block.count);
           if (!Number.isFinite(count) || count < 1 || count > 60) {
@@ -331,6 +387,18 @@ function validateImportedPaper(paper) {
       (section.blocks || []).some((block) => block.type === 'vocabTable'),
     );
     if (!hasTable) throw importError('kind 为 vocab 的试卷需要至少一个 vocabTable');
+  }
+  if (paper.kind === 'memory') {
+    const hasArticle = paper.sections.some((section) =>
+      (section.blocks || []).some((block) => block.type === 'memoryArticle'),
+    );
+    if (!hasArticle) throw importError('kind 为 memory 的试卷需要至少一个 memoryArticle');
+  }
+  if (paper.kind === 'draft') {
+    const hasDraftPage = paper.sections.some((section) =>
+      (section.blocks || []).some((block) => block.type === 'draftPage'),
+    );
+    if (!hasDraftPage) throw importError('kind 为 draft 的试卷需要至少一个 draftPage');
   }
   return true;
 }
@@ -524,6 +592,98 @@ async function handleImport(req, res) {
   });
 }
 
+async function handleMemoryItems(req, res, id) {
+  if (req.method === 'GET' && !id) {
+    try {
+      return json(res, 200, { ok: true, items: sortMemoryItems(await loadMemoryItems()) });
+    } catch (err) {
+      return fail(res, 500, `读取词句库失败: ${err.message}`);
+    }
+  }
+
+  if (req.method === 'POST' && !id) {
+    let payload;
+    try {
+      payload = JSON.parse((await readBody(req)).toString('utf8'));
+    } catch (err) {
+      return fail(res, 400, `词句数据不是合法 JSON: ${err.message}`);
+    }
+    const incoming = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.items)
+        ? payload.items
+        : payload?.item
+          ? [payload.item]
+          : [];
+    if (!incoming.length) return fail(res, 400, '没有要保存的词句');
+
+    const items = await loadMemoryItems();
+    const byText = new Map(items.map((item) => [memoryText(item.text).toLowerCase(), item]));
+    let added = 0;
+    let skipped = 0;
+    for (const raw of incoming) {
+      const text = memoryText(raw?.corrected || raw?.text);
+      if (!text) return fail(res, 400, '词句内容不能为空');
+      const key = text.toLowerCase();
+      if (byText.has(key)) {
+        skipped++;
+        continue;
+      }
+      const item = {
+        id: memoryId(),
+        text,
+        kind: memoryKind(raw?.kind),
+        sourceSubmissionId: String(raw?.sourceSubmissionId || '').slice(0, 80),
+        note: String(raw?.note || '').slice(0, 500),
+        status: 'active',
+        missCount: 0,
+        lastResult: '',
+        createdAt: new Date().toISOString(),
+      };
+      items.push(item);
+      byText.set(key, item);
+      added++;
+    }
+    await saveMemoryItems(items);
+    return json(res, 200, { ok: true, added, skipped, items: sortMemoryItems(items) });
+  }
+
+  if (id && (req.method === 'PATCH' || req.method === 'DELETE')) {
+    const items = await loadMemoryItems();
+    const index = items.findIndex((item) => item.id === id);
+    if (index < 0) return fail(res, 404, '词条不存在');
+    if (req.method === 'DELETE') {
+      items.splice(index, 1);
+      await saveMemoryItems(items);
+      return json(res, 200, { ok: true, items: sortMemoryItems(items) });
+    }
+    let patch;
+    try {
+      patch = JSON.parse((await readBody(req)).toString('utf8'));
+    } catch (err) {
+      return fail(res, 400, `词条数据不是合法 JSON: ${err.message}`);
+    }
+    const item = items[index];
+    if (patch.text != null) {
+      const text = memoryText(patch.text);
+      if (!text) return fail(res, 400, '词句内容不能为空');
+      const duplicate = items.some(
+        (other) => other.id !== id && memoryText(other.text).toLowerCase() === text.toLowerCase(),
+      );
+      if (duplicate) return fail(res, 409, '词句库中已有相同内容');
+      item.text = text;
+    }
+    if (patch.kind != null) item.kind = memoryKind(patch.kind);
+    if (patch.note != null) item.note = String(patch.note).slice(0, 500);
+    if (patch.status != null) item.status = patch.status === 'mastered' ? 'mastered' : 'active';
+    item.updatedAt = new Date().toISOString();
+    await saveMemoryItems(items);
+    return json(res, 200, { ok: true, item, items: sortMemoryItems(items) });
+  }
+
+  return fail(res, 404, '接口不存在');
+}
+
 async function handleApi(req, res, url) {
   const { pathname, searchParams } = url;
 
@@ -542,6 +702,24 @@ async function handleApi(req, res, url) {
       console.error('[error-words] failed:', err);
       return fail(res, 500, `汇总错词失败: ${err.message}`);
     }
+  }
+
+  if (pathname === '/api/writing-topics' && req.method === 'GET') {
+    try {
+      const data = await readJson(path.join(DATA_DIR, 'writing-topics.json'));
+      return json(res, 200, { ok: true, topics: Array.isArray(data.topics) ? data.topics : [] });
+    } catch (err) {
+      return fail(res, 500, `读取写作题目失败: ${err.message}`);
+    }
+  }
+
+  if (pathname === '/api/memory-items') {
+    return handleMemoryItems(req, res);
+  }
+
+  const memoryMatch = pathname.match(/^\/api\/memory-items\/([a-z0-9-]+)$/);
+  if (memoryMatch) {
+    return handleMemoryItems(req, res, memoryMatch[1]);
   }
 
   if (pathname === '/api/papers' && req.method === 'GET') {
@@ -656,6 +834,12 @@ async function handleSubmit(req, res) {
       shortId,
       paperId: paper.id,
       paperTitle: paper.title,
+      paperKind: paper.kind || 'exam',
+      writingPrompt: paper.kind === 'writing' ? String(payload.writingPrompt || '').slice(0, 4000) : '',
+      writingTopic: paper.kind === 'writing' ? String(payload.writingTopic || '').slice(0, 200) : '',
+      writingMode:
+        paper.kind === 'writing' && payload.writingMode === 'dictation' ? 'dictation' : 'review',
+      writingSource: paper.kind === 'writing' ? String(payload.writingSource || '').slice(0, 80) : '',
       createdAt: new Date().toISOString(),
       timeSpentSec: Math.max(0, Number(payload.timeSpentSec) || 0),
       status: 'submitted',
@@ -685,15 +869,17 @@ async function handleSubmit(req, res) {
     }
 
     console.log(`[submission] ${id} (${paper.id}) pages=${pageMeta.length} -> ${finalDir}`);
+    const instruction = paper.kind === 'draft' ? `识别草稿 ${shortId}` : `批改 ${shortId}`;
     return json(res, 200, {
       ok: true,
       id,
       shortId,
       paperId: paper.id,
       paperTitle: paper.title,
+      paperKind: paper.kind || 'exam',
       pages: pageMeta.length,
       dir: path.relative(__dirname, finalDir).replace(/\\/g, '/'),
-      instruction: `批改 ${shortId}`,
+      instruction,
     });
   } catch (err) {
     try {

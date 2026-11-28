@@ -455,6 +455,64 @@
           ]
         }
       ]
+    },
+    {
+      "id": "draft",
+      "title": "草稿纸 · 默写",
+      "subtitle": "自由拼写 / 默写单词、短语或句子；提交后 AI 识别",
+      "kind": "draft",
+      "durationMinutes": 0,
+      "sections": [
+        {
+          "id": "draft",
+          "heading": "草稿纸",
+          "instructions": "写单词、短语或句子。提交后把「识别草稿 <shortId>」发给 AI；识别结果确认后会进入词句库。",
+          "blocks": [
+            {
+              "type": "prompt",
+              "text": "草稿纸 · 不需要题目。写完一页可以翻到下一页；提交后 AI 会识别你的手写内容。"
+            },
+            {
+              "type": "draftPage",
+              "lines": 22,
+              "label": "Page 1"
+            },
+            {
+              "type": "pageBreak"
+            },
+            {
+              "type": "draftPage",
+              "lines": 28,
+              "label": "Page 2"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "writing",
+      "title": "写作练习",
+      "subtitle": "题目 + 手写 5–8 句 + AI 审阅 + 默写升级版",
+      "kind": "writing",
+      "durationMinutes": 20,
+      "sections": [
+        {
+          "id": "writing",
+          "heading": "Writing practice",
+          "instructions": "从写作中心选择题目，或直接在这里写。提交后 AI 会审阅语法、拼写和表达，并给出升级版。",
+          "blocks": [
+            {
+              "type": "prompt",
+              "text": "请从「写作」中心选择题目，或在下方开始写作。"
+            },
+            {
+              "type": "answerLines",
+              "count": 16,
+              "label": "Writing"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
